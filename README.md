@@ -8,7 +8,7 @@ CyberGuardian ist eine lokale, defensive Security-Suite für Menschen und spezia
 
 ## GitHub Pages veröffentlichen
 
-Die statische Projektseite liegt in `docs/` und benötigt keinen Python-Server. In GitHub unter **Settings → Pages** als Quelle **Deploy from a branch** wählen, den Branch `arena/01a053ed-cyberguardian` (nach dem Merge alternativ `main`) und den Ordner `/docs` auswählen. Danach ist die Seite unter `https://indieaner84.github.io/CyberGuardian/` erreichbar.
+Die statische Projektseite liegt in `docs/` und benötigt keinen Python-Server. In GitHub unter **Settings → Pages** als Quelle **Deploy from a branch** wählen, den **Standard-Branch des Repositorys** (normalerweise `main`) und den Ordner `/docs` auswählen. Keine temporären Arena-/Feature-Branches als dauerhafte Pages-Quelle verwenden. Danach ist die Seite unter `https://indieaner84.github.io/CyberGuardian/` erreichbar.
 
 Der zentrale **Control Plane** ist die **Single Source of Truth**: Eine Absicht wird einmal als Plan angelegt, von zuständigen Agenten übernommen, mit sicheren Beobachtungen angereichert und als nachvollziehbarer nächster Schritt an das Team verteilt. So bleibt sichtbar, wer was vorhat, warum es passiert, welcher Status gilt und was als Nächstes zu tun ist.
 
@@ -90,7 +90,7 @@ Jede Ausführung speichert Tool, Aktion, Zeit, Modus, Status, Ergebnis und Detai
 
 ## Aufgabenkatalog und nächste Integrationen
 
-Der priorisierte, überprüfbare Arbeitsstand steht in [`TASKS.md`](TASKS.md). Der Tool Atlas enthält jetzt auch den **VM LAB SENSOR** als Statusprüfung; VM-Tests werden dort bewusst nicht ausgeführt. Ein eigener CI-Workflow (`.github/workflows/tests.yml`) prüft Standardbibliotheks-/HTTP-Tests und die JavaScript-Syntax ohne QEMU oder zusätzliche Python-Pakete.
+Der priorisierte, überprüfbare Arbeitsstand steht in [`TASKS.md`](TASKS.md). Der [PLAY- und CyberGuardian-Architekturvorschlag](docs/architecture/PLAY_CYBERGUARDIAN.md) hält Repo-Fakten, Open-Source-Kandidaten, Lizenzhinweise, Sicherheitsgrenzen und eine stufenweise Roadmap fest. Er ist eine Spezifikation, keine Behauptung einer vorhandenen MUSCAL-Plugin-API. `AGENTS.md` enthält verbindliche Leitplanken für künftige Coding-Agent-Aufträge in diesem Repository. Der Tool Atlas enthält auch den **VM LAB SENSOR** als Statusprüfung; VM-Tests werden dort bewusst nicht ausgeführt. Die CI prüft Standardbibliotheks-/HTTP-Tests und JavaScript-Syntax ohne QEMU (`.github/workflows/tests.yml`) sowie deklarierte Python-Abhängigkeiten mit `pip-audit` (`.github/workflows/audit-deps.yml`). Die Audit-Workflows sind deterministisch, read-only und benötigen keine KI-API-Schlüssel. Automatische KI-Reviews wurden entfernt, damit untrusted PR-Inhalte nicht zusammen mit Secrets oder schreibenden Repository-Rechten verarbeitet werden.
 
 
 Diese Werkzeuge würden den defensiven Datenkern sinnvoll ergänzen. Sie sind als read-only oder Offline-Integrationen gedacht und nicht als automatische Gegenmaßnahmen:
@@ -114,25 +114,31 @@ python3 server.py
 # alternativ: python3 launcher.py --browser
 ```
 
-Danach öffnen: <http://localhost:4173>
+Voraussetzung: Python 3.10 oder neuer. Danach öffnen: <http://localhost:4173>
 
-Für die Arena-/Container-Vorschau:
+Für eine **isolierte Arena-/Container-Demo mit ausschließlich synthetischen Daten** (ohne echte Geheimnisse oder private Logs):
 
 ```bash
 python3 server.py --host 0.0.0.0 --port 4173 --allow-unauthenticated
-# Ausschließlich für eine isolierte Demo mit synthetischen Daten!
 ```
 
-Ohne Konfiguration bindet der Server nur an `127.0.0.1`. Für eine nicht-lokale Bindung benötigt er `CYBERGUARDIAN_API_TOKEN` (32–128 Zeichen); `--allow-unauthenticated` ist eine **explizit unsichere Demo-Ausnahme** und darf keine realen Daten enthalten. Das VM-Lab lässt sich in diesem Modus auf einem nicht-lokalen Host nicht aktivieren. Der Server verwendet relative API-URLs und benötigt für das Browser-Cockpit keine Python-Drittanbieterpakete. Mit `Ctrl+C` beenden.
+`--allow-unauthenticated` ist ausdrücklich unsicher. Nie damit produktive oder persönliche Daten bedienen. Ohne Konfiguration bindet der Server nur an `127.0.0.1`; eine nicht-lokale Bindung benötigt `CYBERGUARDIAN_API_TOKEN` (32–128 Zeichen). Das VM-Lab lässt sich ohne API-Schlüssel auf einem nicht-lokalen Host nicht aktivieren. Der Server verwendet relative API-URLs und benötigt für das Browser-Cockpit keine Python-Drittanbieterpakete. Mit `Ctrl+C` beenden.
 
-### API-Zugang für einen nicht-lokalen Leitstand
+### Sicherer Remote-Zugriff per SSH-Tunnel
+
+Ein Bearer-Token über unverschlüsseltes HTTP ist im Netzwerk abhörbar. Für Remote-Zugriff den Server auf Loopback beschränken und einen verschlüsselten Tunnel verwenden:
 
 ```bash
+# Auf dem Server: API-Schlüssel setzen und nur an Loopback binden
 export CYBERGUARDIAN_API_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"
-printf 'API-Schlüssel für das Anmeldefenster: %s\n' "$CYBERGUARDIAN_API_TOKEN"
-python3 server.py --host 0.0.0.0 --port 4173
-# Den Schlüssel im angezeigten Anmeldefenster eingeben. Kein localStorage/Cookie.
+python3 server.py --host 127.0.0.1 --port 4173
+
+# Auf dem Client in einem zweiten Terminal:
+ssh -N -L 4173:127.0.0.1:4173 USER@SERVER
+# Browser auf dem Client: http://localhost:4173
 ```
+
+Den Schlüssel im Anmeldefenster eingeben; er wird nicht in `localStorage` oder Cookies gespeichert. Alternativ nur hinter einem korrekt konfigurierten TLS-Reverse-Proxy betreiben, der auf den Loopback-Port weiterleitet, `Host` erhält und den direkten Netzwerkzugriff auf den Python-Port blockiert. **Nicht** `--host 0.0.0.0` mit Bearer-Token über unverschlüsseltes HTTP für ein echtes Netzwerk verwenden.
 
 Bei gesetztem `CYBERGUARDIAN_API_TOKEN` sind **alle** `/api/*`-Lese- und Schreibendpunkte (außer der öffentlichen Statusangabe `/api/auth`) durch `Authorization: Bearer <Schlüssel>` geschützt; Schreibzugriffe prüfen zusätzlich den Origin. Optional kann ein **anderer** `CYBERGUARDIAN_VIEWER_TOKEN` (ebenfalls 32–128 druckbare ASCII-Zeichen ohne Leerzeichen) für reinen Lesezugang gesetzt werden; dafür muss der Operator-API-Schlüssel vorhanden sein. Beispiel: `export CYBERGUARDIAN_VIEWER_TOKEN="$(python3 -c 'import secrets; print(secrets.token_hex(32))')"` vor dem Serverstart. Den Viewer-Schlüssel getrennt und nur an Lesende weitergeben. Viewer dürfen GET-Daten sehen (einschließlich des vollständigen gemeinsamen Zustands), aber kein POST/PATCH für Import, Replay, VM-Tests, Tool-Runs, Reviews oder andere Änderungen ausführen; der Server antwortet mit 403 `read_only` **vor** dem Lesen des Bodys. `GET /api/session` meldet nach Authentifizierung nur die Rolle, nie den Schlüssel. Das Cockpit zeigt „VIEWER · NUR LESEN“ und blendet schreibende Aktionen aus; der Server erzwingt die Grenze. Viewer-Abfragen holen keine VM-Gast-Alerts ab; ein Operator-Statusaufruf oder Szenariolauf kann sie weiterhin abholen. Schlüssel bleiben nur im Arbeitsspeicher der geöffneten Seite; statische UI-Dateien bleiben öffentlich. Das ist **keine vollständige Mehrbenutzer-Rollenverwaltung**, kein Ersatz für TLS, Reverse-Proxy-Härtung, Rotation, Benutzerkonten oder getrennte Daten-Sichten. Für produktiven Remote-/Mehrbenutzerbetrieb bleiben diese Punkte im [Aufgabenkatalog](TASKS.md) offen.
 
@@ -203,6 +209,8 @@ Für Tests kann ein eigener Speicherort verwendet werden:
 CYBERGUARDIAN_STATE_FILE=/tmp/cyberguardian-state.json python3 server.py
 ```
 
+Pro Zustandsdatei genau **einen Serverprozess** betreiben. Die JSON-Ablage ist thread-sicher innerhalb eines Prozesses, bietet aber keine prozessübergreifende Transaktionssperre. Die gespeicherte Datei wird mit Owner-only-Rechten angelegt; bei einem eigenen Speicherort auf gemeinsam genutztem Dateisystem trotzdem dessen Zugriffskontrolle prüfen.
+
 ## Projektstruktur
 
 ```text
@@ -234,7 +242,7 @@ pip install -r requirements.txt
 python3 launcher.py
 ```
 
-Die Desktop-Oberflächen bleiben erhalten. Für das neue Browser-Cockpit sind CustomTkinter, Dear PyGui und Systemtools nicht erforderlich.
+Die Desktop-Oberflächen bleiben erhalten. Für das neue Browser-Cockpit sind CustomTkinter, Dear PyGui und Systemtools nicht erforderlich. `launcher.py` installiert beim normalen Start keine Pakete und ruft kein `sudo` auf. Für eine explizite Desktop-Installation kann nach Aktivierung der virtuellen Umgebung `python3 launcher.py --install-deps` verwendet werden; optionale Systemwerkzeuge installierst du bei Bedarf separat über den Paketmanager deiner Distribution.
 
 ## Sicherheits- und Ethik-Leitplanken
 

@@ -22,6 +22,7 @@ import json
 import os
 import re
 import secrets
+import tempfile
 import threading
 from datetime import datetime, timedelta, timezone
 from pathlib import Path
@@ -65,9 +66,10 @@ def _clamp(value: Any, lower: int, upper: int, default: int) -> int:
 class ControlPlane:
     """Thread-safe JSON-backed coordination store.
 
-    The browser and local automation agents share this file through the HTTP
-    API.  Writes are atomic (temporary file + replace), so a page refresh or a
-    second agent cannot leave a half-written state behind.
+    The browser and local automation agents share this file through one HTTP
+    server process. Writes are atomically replaced and the state file is owner-
+    readable only by default. The in-process lock does not coordinate multiple
+    server processes; do not point more than one server at the same state file.
     """
 
     def __init__(self, store_path: Optional[os.PathLike[str] | str] = None):
@@ -86,6 +88,8 @@ class ControlPlane:
                 with self.store_path.open("r", encoding="utf-8") as handle:
                     loaded = json.load(handle)
                 if isinstance(loaded, dict) and loaded.get("schema") == "cyberguardian-control-plane-v1":
+                    if os.name == "posix":
+                        os.chmod(self.store_path, 0o600)
                     return loaded
             except (OSError, json.JSONDecodeError, TypeError):
                 # A corrupt local state should never prevent the defensive UI
@@ -101,11 +105,23 @@ class ControlPlane:
 
     def _persist(self, state: Dict[str, Any]) -> None:
         self.store_path.parent.mkdir(parents=True, exist_ok=True)
-        temporary = self.store_path.with_suffix(self.store_path.suffix + ".tmp")
-        with temporary.open("w", encoding="utf-8") as handle:
-            json.dump(state, handle, ensure_ascii=False, indent=2)
-            handle.write("\n")
-        temporary.replace(self.store_path)
+        fd, temporary_name = tempfile.mkstemp(
+            prefix=f".{self.store_path.name}.", suffix=".tmp", dir=self.store_path.parent
+        )
+        temporary = Path(temporary_name)
+        try:
+            with os.fdopen(fd, "w", encoding="utf-8") as handle:
+                json.dump(state, handle, ensure_ascii=False, indent=2)
+                handle.write("\n")
+                handle.flush()
+                os.fsync(handle.fileno())
+            os.replace(temporary, self.store_path)
+            os.chmod(self.store_path, 0o600)
+        finally:
+            try:
+                temporary.unlink()
+            except FileNotFoundError:
+                pass
 
     def _save(self) -> None:
         self._state["updated_at"] = iso()
