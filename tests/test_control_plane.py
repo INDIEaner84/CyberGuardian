@@ -1,4 +1,5 @@
 import json
+import os
 import tempfile
 import unittest
 from pathlib import Path
@@ -54,6 +55,12 @@ class ControlPlaneTests(unittest.TestCase):
         saved = ControlPlane(self.plane.store_path).snapshot()["vm_alerts"][0]
         self.assertEqual(len(saved["reviews"]), 12)
         self.assertEqual(saved["reviews"][-1]["note"], "Notiz 14")
+
+    def test_state_file_is_private_and_atomic_temp_is_removed(self):
+        self.plane.create_plan("Private state", "local test")
+        if os.name == "posix":
+            self.assertEqual(self.plane.store_path.stat().st_mode & 0o777, 0o600)
+        self.assertEqual(list(self.plane.store_path.parent.glob(f".{self.plane.store_path.name}.*.tmp")), [])
 
     def test_invalid_port_is_rejected(self):
         with self.assertRaises(ValueError):

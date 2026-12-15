@@ -7,11 +7,13 @@ Für das dependency-freie Browser-Cockpit:
     python3 launcher.py --browser
 """
 
+import argparse
 import subprocess
 import sys
 import os
 import platform
 import time
+from pathlib import Path
 
 
 class Colors:
@@ -43,89 +45,35 @@ def print_header():
 
 
 def check_command(cmd, name):
-    """Check if a command exists"""
+    """Check a local executable without attempting to install it."""
     try:
         subprocess.run([cmd, "--version"], capture_output=True, check=True)
         print(f"{Colors.GREEN}✓{Colors.END} {name} gefunden")
         return True
-    except:
-        print(f"{Colors.RED}✗{Colors.END} {name} nicht gefunden")
+    except (OSError, subprocess.CalledProcessError):
+        print(f"{Colors.RED}✗{Colors.END} {name} nicht gefunden oder nicht ausführbar")
         return False
 
 
 def install_system_deps():
-    """Install system dependencies"""
-    print(f"\n{Colors.YELLOW}[SYSTEM-ABHÄNGIGKEITEN]{Colors.END}")
-
-    deps = {"nmap": "nmap", "tor": "tor", "macchanger": "macchanger"}
-
-    missing = []
-    for cmd, name in deps.items():
-        if not check_command(cmd, name):
-            missing.append(cmd)
-
+    """Report optional system tools; never invoke sudo or a package manager."""
+    print(f"\n{Colors.YELLOW}[OPTIONALE SYSTEM-TOOLS]{Colors.END}")
+    missing = [tool for tool in ("nmap", "tor", "macchanger") if not check_command(tool, tool)]
     if missing:
-        print(
-            f"\n{Colors.YELLOW}Fehlende System-Tools: {', '.join(missing)}{Colors.END}"
-        )
-
-        if platform.system() == "Linux":
-            print(f"{Colors.CYAN}Installiere...{Colors.END}")
-            try:
-                # Detect package manager
-                if check_command("apt-get", "APT"):
-                    subprocess.run(["sudo", "apt-get", "update", "-qq"], check=False)
-                    subprocess.run(
-                        ["sudo", "apt-get", "install", "-y", "-qq"] + missing,
-                        check=False,
-                    )
-                elif check_command("pacman", "Pacman"):
-                    subprocess.run(
-                        ["sudo", "pacman", "-Sy", "--noconfirm"] + missing, check=False
-                    )
-                elif check_command("dnf", "DNF"):
-                    subprocess.run(
-                        ["sudo", "dnf", "install", "-y"] + missing, check=False
-                    )
-
-                print(f"{Colors.GREEN}✓ System-Tools installiert{Colors.END}")
-            except Exception as e:
-                print(f"{Colors.RED}✗ Installation fehlgeschlagen: {e}{Colors.END}")
-        else:
-            print(f"{Colors.YELLOW}Bitte manuell installieren{Colors.END}")
-    else:
-        print(f"{Colors.GREEN}✓ Alle System-Tools vorhanden{Colors.END}")
+        print(f"{Colors.YELLOW}Optional und nicht installiert: {', '.join(missing)}. Installiere sie nur bei Bedarf über den Paketmanager deiner Distribution.{Colors.END}")
+    return not missing
 
 
 def install_python_deps():
-    """Install Python dependencies"""
-    print(f"\n{Colors.YELLOW}[PYTHON-ABHÄNGIGKEITEN]{Colors.END}")
-
-    deps = [
-        "customtkinter>=5.2.0",
-        "dearpygui>=2.0.0",
-        "psutil>=5.9.0",
-        "scapy>=2.5.0",
-        "python-nmap>=0.7.1",
-        "netifaces>=0.11.0",
-        "requests>=2.31.0",
-        "mac-vendor-lookup>=0.1.15",
-        "pyudev>=0.24.0",
-    ]
-
-    print(f"{Colors.CYAN}Installiere/aktualisiere Python-Pakete...{Colors.END}")
-    try:
-        subprocess.run(
-            [sys.executable, "-m", "pip", "install", "--quiet", "--upgrade", "pip"],
-            check=False,
-        )
-        for dep in deps:
-            subprocess.run(
-                [sys.executable, "-m", "pip", "install", "--quiet", dep], check=False
-            )
-        print(f"{Colors.GREEN}✓ Python-Pakete installiert{Colors.END}")
-    except Exception as e:
-        print(f"{Colors.RED}✗ Fehler: {e}{Colors.END}")
+    """Install requirements only after explicit opt-in, and only in a venv."""
+    if sys.prefix == sys.base_prefix:
+        raise RuntimeError("Bitte zuerst eine virtuelle Umgebung aktivieren; globale Python-Installationen werden nicht verändert.")
+    requirements = Path(__file__).resolve().with_name("requirements.txt")
+    print(f"{Colors.CYAN}Installiere die Projekt-Abhängigkeiten aus {requirements} in der aktiven virtuellen Umgebung...{Colors.END}")
+    subprocess.run(
+        [sys.executable, "-m", "pip", "install", "-r", str(requirements)],
+        check=True,
+    )
 
 
 def test_dearpygui():
@@ -199,27 +147,32 @@ def launch_customtkinter():
 
 
 def main():
-    # The web cockpit needs only the Python standard library.  Handle this
-    # before the legacy desktop dependency checks so a fresh machine can use
-    # the browser UI immediately.
-    if "--browser" in sys.argv:
+    parser = argparse.ArgumentParser(description="CyberGuardian desktop launcher")
+    modes = parser.add_mutually_exclusive_group()
+    modes.add_argument("--browser", action="store_true", help="Start the dependency-free browser cockpit")
+    modes.add_argument("--install-deps", action="store_true", help="Explicitly install requirements into the active virtual environment")
+    args = parser.parse_args()
+
+    if sys.version_info < (3, 10):
+        print(f"{Colors.RED}✗ Python 3.10+ benötigt!{Colors.END}")
+        sys.exit(1)
+
+    # The web cockpit needs only the Python standard library.
+    if args.browser:
         launch_browser()
         return
 
-    print_header()
+    if args.install_deps:
+        install_python_deps()
 
-    # Check Python version
-    if sys.version_info < (3, 8):
-        print(f"{Colors.RED}✗ Python 3.8+ benötigt!{Colors.END}")
-        sys.exit(1)
+    print_header()
 
     print(f"{Colors.CYAN}Python Version: {platform.python_version()}{Colors.END}")
     print(
         f"{Colors.CYAN}Betriebssystem: {platform.system()} {platform.release()}{Colors.END}"
     )
 
-    # Install dependencies
-    install_python_deps()
+    # Report optional local tooling; installations are always explicit.
     install_system_deps()
 
     # Test GUIs
@@ -257,10 +210,8 @@ def main():
         launch_customtkinter()
 
     else:
-        print(f"{Colors.RED}✗ Keine GUI-Bibliothek funktioniert!{Colors.END}")
-        print(f"{Colors.YELLOW}Versuche Installation zu reparieren...{Colors.END}")
-        install_python_deps()
-        print(f"{Colors.CYAN}Bitte erneut starten.{Colors.END}")
+        print(f"{Colors.RED}✗ Keine GUI-Bibliothek verfügbar.{Colors.END}")
+        print(f"{Colors.YELLOW}Nutze `python3 launcher.py --browser` für das dependency-freie Cockpit oder installiere Desktop-Abhängigkeiten explizit in einer virtuellen Umgebung mit `python3 launcher.py --install-deps`.{Colors.END}")
 
 
 if __name__ == "__main__":

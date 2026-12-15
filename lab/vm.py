@@ -27,15 +27,18 @@ def prepare(image):
     if not source.is_file():
         raise SystemExit("Cloud-Image nicht gefunden. Nur ein selbst beschafftes, vertrauenswürdiges Debian/Ubuntu-Cloud-Image verwenden.")
     qemu_img, cloud_localds = need("qemu-img"), need("cloud-localds")
+    DATA.parent.mkdir(parents=True, exist_ok=True, mode=0o700)
+    if DATA.is_symlink() or (DATA.exists() and (not DATA.is_dir() or any(DATA.iterdir()))):
+        raise SystemExit("VM-Lab-Verzeichnis enthält bereits Daten. Bestehende Dateien werden nicht überschrieben.")
+
+    # Build everything in a private sibling directory. A failed converter or
+    # cloud-localds run then leaves no secret/partial disk that blocks retry.
+    stage = DATA.parent / f".{DATA.name}.prepare-{secrets.token_hex(8)}"
     previous_umask = os.umask(0o077)  # the seed ISO embeds the shared lab key
     try:
-        DATA.mkdir(parents=True, exist_ok=True, mode=0o700)
-        DATA.chmod(0o700)
-        disk, seed = DATA / "guest.qcow2", DATA / "seed.iso"
-        if disk.exists() or seed.exists() or (DATA / "secret").exists():
-            raise SystemExit("VM-Lab bereits vorbereitet. Bestehende Daten werden nicht überschrieben.")
+        stage.mkdir(mode=0o700)
         key = secrets.token_hex(32)
-        key_path = DATA / "secret"
+        key_path = stage / "secret"
         with open(key_path, "x", encoding="ascii", opener=lambda path, flags: os.open(path, flags, 0o600)) as handle:
             handle.write(key + "\n")
         unit = (
@@ -68,20 +71,25 @@ def prepare(image):
             ],
             "runcmd": [["systemctl", "daemon-reload"], ["systemctl", "enable", "--now", "cyberguardian-sensor.service"]],
         }
-        user_data = DATA / "user-data"
+        user_data = stage / "user-data"
         user_data.write_text("#cloud-config\n" + json.dumps(cloud_config) + "\n", encoding="utf-8")
         user_data.chmod(0o600)
-        meta = DATA / "meta-data"
+        meta = stage / "meta-data"
         meta.write_text("instance-id: cyberguardian-lab-v1\nlocal-hostname: guardian-lab\n", encoding="ascii")
+        disk, seed = stage / "guest.qcow2", stage / "seed.iso"
         try:
             subprocess.run([qemu_img, "convert", "-f", "qcow2", "-O", "qcow2", str(source), str(disk)], check=True)
             subprocess.run([cloud_localds, str(seed), str(user_data), str(meta)], check=True)
         except (subprocess.CalledProcessError, OSError) as exc:
-            raise SystemExit(f"Vorbereitung fehlgeschlagen: {exc}. Daten unter {DATA} manuell prüfen.") from exc
-        print(f"Vorbereitet: {DATA}. Jetzt: python3 lab/vm.py run")
+            raise SystemExit(f"Vorbereitung fehlgeschlagen: {exc}. Unvollständige Staging-Daten wurden entfernt; du kannst es erneut versuchen.") from exc
 
+        if DATA.exists():  # only an empty directory is permitted
+            DATA.rmdir()
+        os.replace(stage, DATA)
+        print(f"Vorbereitet: {DATA}. Jetzt: python3 lab/vm.py run")
     finally:
         os.umask(previous_umask)
+        shutil.rmtree(stage, ignore_errors=True)
 
 
 def run():

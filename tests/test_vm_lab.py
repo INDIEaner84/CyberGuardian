@@ -1,5 +1,6 @@
 import base64
 import json
+import subprocess
 import tempfile
 import threading
 import unittest
@@ -105,6 +106,25 @@ class VMProvisionTests(unittest.TestCase):
                 args = runner.call_args.args[0]
                 self.assertIn("user,id=lab,restrict=on,hostfwd=tcp:127.0.0.1:18081-:8081", args)
                 self.assertIn("-snapshot", args)
+
+    def test_prepare_failure_leaves_no_partial_secret_and_can_retry(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory)
+            image = root / "trusted.qcow2"
+            image.write_bytes(b"fixture")
+            target = root / "lab"
+            failure = subprocess.CalledProcessError(1, ["qemu-img"])
+            with patch.object(vm, "DATA", target), patch.object(vm, "need", side_effect=lambda binary: binary):
+                with patch.object(vm.subprocess, "run", side_effect=failure):
+                    with self.assertRaises(SystemExit):
+                        vm.prepare(image)
+            self.assertFalse(target.exists())
+            self.assertEqual(list(root.glob(".lab.prepare-*")), [])
+
+            with patch.object(vm, "DATA", target), patch.object(vm, "need", side_effect=lambda binary: binary):
+                with patch.object(vm.subprocess, "run"):
+                    vm.prepare(image)
+            self.assertTrue((target / "secret").is_file())
 
 
 if __name__ == "__main__":

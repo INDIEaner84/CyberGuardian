@@ -1,50 +1,28 @@
-name: Dependency Audit
+name: Dependency audit
+
 on:
   push:
     branches: [main, master]
+  pull_request:
   schedule:
     - cron: "0 6 * * 3"
   workflow_dispatch:
 
-jobs:
-  deps:
-    runs-on: ubuntu-latest
-    permissions:
-      id-token: write
-      contents: write
-      issues: write
-    steps:
-      - name: Checkout repository
-        uses: actions/checkout@v6
-        with:
-          persist-credentials: false
+permissions:
+  contents: read
 
-      - name: Run OpenCode Dependency Audit
-        uses: anomalyco/opencode/github@latest
-        env:
-          OPENROUTER_API_KEY: ${{ secrets.OPENROUTER_API_KEY }}
+jobs:
+  dependencies:
+    runs-on: ubuntu-latest
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803 # v6
+      - uses: actions/setup-python@ece7cb06caefa5fff74198d8649806c4678c61a1 # v6
         with:
-          model: openrouter/google/gemini-2.5-flash
-          prompt: |
-            Führe einen Dependency-Audit durch:
-            
-            1. PAKETERKENNUNG
-            - Erkenne das Paket-System (npm, pip, cargo, go)
-            - Sammle alle direkten und transitive Dependencies
-            
-            2. SICHERHEITS-CHECKS
-            - Führe npm audit / pip-audit / cargo audit aus
-            - Prüfe auf bekannte CVEs
-            - Identifiziere kritische Schwachstellen
-            
-            3. VERALTETE PAKETE
-            - Identifiziere veraltete Dependencies
-            - Prüfe auf End-of-Life Pakete
-            - Analysiere Major-Version-Unterschiede
-            
-            4. LIZENZ-ANALYSE
-            - Sammle alle Lizenzen der Dependencies
-            - Identifiziere Lizenzkonflikte (GPL vs Proprietär)
-            
-            Erstelle ein GitHub Issue für kritische Probleme.
-            Bei keinen kritischen Problemen: Kein Issue erstellen.
+          python-version: "3.12"
+          cache: "pip"
+          cache-dependency-path: requirements.txt
+      - name: Install pinned audit tool
+        run: python -m pip install --disable-pip-version-check "pip-audit==2.10.1"
+      - name: Audit declared Python dependencies
+        run: pip-audit --requirement requirements.txt
